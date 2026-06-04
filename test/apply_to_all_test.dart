@@ -14,6 +14,8 @@ void applyResult(VideoEditResult result, List<ConversionJob> jobs) {
     target.cropHeight = result.cropHeight;
     target.playbackSpeed = result.playbackSpeed;
     target.transparencyKeyMode = result.transparencyKeyMode;
+    target.transparencyKeyColor = result.transparencyKeyColor;
+    target.transparencyKeyTolerance = result.transparencyKeyTolerance;
     if (target.status == ConversionJobStatus.done ||
         target.status == ConversionJobStatus.error) {
       target.status = ConversionJobStatus.pending;
@@ -170,6 +172,27 @@ void main() {
       applyResult(result, jobs);
       for (final job in jobs) {
         expect(job.transparencyKeyMode, TransparencyKeyMode.white);
+      }
+    });
+
+    test('applies custom key color and tolerance to all jobs', () {
+      final jobs = [
+        ConversionJob(inputPath: '/a.mp4'),
+        ConversionJob(inputPath: '/b.mp4'),
+      ];
+
+      const result = VideoEditResult(
+        transparencyKeyMode: TransparencyKeyMode.custom,
+        transparencyKeyColor: 0x1A2B3C,
+        transparencyKeyTolerance: 0.18,
+        applyToAll: true,
+      );
+
+      applyResult(result, jobs);
+      for (final job in jobs) {
+        expect(job.transparencyKeyMode, TransparencyKeyMode.custom);
+        expect(job.transparencyKeyColor, 0x1A2B3C);
+        expect(job.transparencyKeyTolerance, 0.18);
       }
     });
   });

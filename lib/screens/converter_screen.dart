@@ -181,6 +181,8 @@ class _ConverterScreenState extends State<ConverterScreen> {
           target.cropHeight = result.cropHeight;
           target.playbackSpeed = result.playbackSpeed;
           target.transparencyKeyMode = result.transparencyKeyMode;
+          target.transparencyKeyColor = result.transparencyKeyColor;
+          target.transparencyKeyTolerance = result.transparencyKeyTolerance;
           if (target.status == ConversionJobStatus.done ||
               target.status == ConversionJobStatus.error) {
             target.status = ConversionJobStatus.pending;

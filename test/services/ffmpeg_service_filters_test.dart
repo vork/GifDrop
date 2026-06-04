@@ -150,6 +150,46 @@ void main() {
       );
     });
 
+    test('adds custom color key with picked color and tolerance', () {
+      final job = ConversionJob(
+        inputPath: '/v.mp4',
+        transparencyKeyMode: TransparencyKeyMode.custom,
+        transparencyKeyColor: 0x1A2B3C,
+        transparencyKeyTolerance: 0.2,
+      );
+      const settings = ConversionSettings(fps: 20);
+      final result = service.buildPreFilters(settings, job);
+      expect(
+        result,
+        'fps=20,format=rgba,colorkey=0x1a2b3c:0.200:0.000,format=yuva444p,'
+        'erosion=threshold0=0:threshold1=0:threshold2=0:threshold3=255,'
+        'erosion=threshold0=0:threshold1=0:threshold2=0:threshold3=255,'
+        'format=rgba',
+      );
+    });
+
+    test('custom mode without a picked color does not key', () {
+      final job = ConversionJob(
+        inputPath: '/v.mp4',
+        transparencyKeyMode: TransparencyKeyMode.custom,
+      );
+      const settings = ConversionSettings(fps: 20);
+      final result = service.buildPreFilters(settings, job);
+      expect(result, 'fps=20');
+    });
+
+    test('pads short hex color values to six digits', () {
+      final job = ConversionJob(
+        inputPath: '/v.mp4',
+        transparencyKeyMode: TransparencyKeyMode.custom,
+        transparencyKeyColor: 0x00FF00,
+        transparencyKeyTolerance: 0.1,
+      );
+      const settings = ConversionSettings(fps: 20);
+      final result = service.buildPreFilters(settings, job);
+      expect(result, contains('colorkey=0x00ff00:0.100:0.000'));
+    });
+
     test('order is trim, fps, crop, scale', () {
       final job = ConversionJob(
         inputPath: '/v.mp4',

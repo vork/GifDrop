@@ -309,16 +309,20 @@ class FfmpegService {
       parts.add('scale=${settings.width}:-2:flags=lanczos');
     }
 
-    if (job.transparencyKeyMode != TransparencyKeyMode.none) {
-      final color =
-          job.transparencyKeyMode == TransparencyKeyMode.white ? 'white' : 'black';
+    final keyColor = _resolveKeyColor(job);
+    if (keyColor != null) {
+      // Custom colors are user-picked from varied backgrounds, so the tolerance
+      // is adjustable; the white/black presets use the fixed tuned value.
+      final similarity = job.transparencyKeyMode == TransparencyKeyMode.custom
+          ? job.transparencyKeyTolerance.clamp(0.0, 1.0)
+          : _transparencyKeySimilarity;
       parts.add('format=rgba');
       // Hard key (blend = 0) -> strictly binary alpha. GIF transparency is
       // 1-bit, so a feathered key only produces partial alpha that the encoder
-      // must threshold per frame; the moving, near-white edge that results is
-      // the "white shimmer". A binary matte removes it.
+      // must threshold per frame; the moving, near-key-color edge that results
+      // is the "shimmer". A binary matte removes it.
       parts.add(
-        'colorkey=$color:${_transparencyKeySimilarity.toStringAsFixed(3)}:0.000',
+        'colorkey=$keyColor:${similarity.toStringAsFixed(3)}:0.000',
       );
       // Choke the matte inward to drop the residual near-background fringe that
       // colorkey leaves around the subject. Erode the alpha plane only —
@@ -336,6 +340,24 @@ class FfmpegService {
     }
 
     return parts.join(',');
+  }
+
+  /// Resolve the colorkey target for [job], or null when no keying applies.
+  /// White/black map to ffmpeg named colors; custom maps to a `0xRRGGBB` literal
+  /// (or null when the user hasn't picked a color yet).
+  static String? _resolveKeyColor(ConversionJob job) {
+    switch (job.transparencyKeyMode) {
+      case TransparencyKeyMode.none:
+        return null;
+      case TransparencyKeyMode.white:
+        return 'white';
+      case TransparencyKeyMode.black:
+        return 'black';
+      case TransparencyKeyMode.custom:
+        final rgb = job.transparencyKeyColor;
+        if (rgb == null) return null;
+        return '0x${(rgb & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+    }
   }
 
   /// Build the boomerang portion of the filter graph.

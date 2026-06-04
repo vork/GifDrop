@@ -14,7 +14,20 @@ void main() {
       expect(result.cropHeight, isNull);
       expect(result.playbackSpeed, 1.0);
       expect(result.transparencyKeyMode, TransparencyKeyMode.none);
+      expect(result.transparencyKeyColor, isNull);
+      expect(result.transparencyKeyTolerance, kDefaultCustomKeyTolerance);
       expect(result.applyToAll, false);
+    });
+
+    test('stores custom key color and tolerance', () {
+      const result = VideoEditResult(
+        transparencyKeyMode: TransparencyKeyMode.custom,
+        transparencyKeyColor: 0xAABBCC,
+        transparencyKeyTolerance: 0.22,
+      );
+      expect(result.transparencyKeyMode, TransparencyKeyMode.custom);
+      expect(result.transparencyKeyColor, 0xAABBCC);
+      expect(result.transparencyKeyTolerance, 0.22);
     });
 
     test('stores trim values', () {

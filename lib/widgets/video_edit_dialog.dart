@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io' show File, Platform;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/conversion_job.dart';
@@ -16,6 +18,8 @@ class VideoEditResult {
   final int? cropHeight;
   final double playbackSpeed;
   final TransparencyKeyMode transparencyKeyMode;
+  final int? transparencyKeyColor;
+  final double transparencyKeyTolerance;
   final bool applyToAll;
 
   const VideoEditResult({
@@ -27,8 +31,48 @@ class VideoEditResult {
     this.cropHeight,
     this.playbackSpeed = 1.0,
     this.transparencyKeyMode = TransparencyKeyMode.none,
+    this.transparencyKeyColor,
+    this.transparencyKeyTolerance = kDefaultCustomKeyTolerance,
     this.applyToAll = false,
   });
+}
+
+/// Maps a tap [pos] on a frame displayed at [display] size to a pixel in the
+/// source image ([imgW] x [imgH]) and returns the averaged colour (0xRRGGBB) of
+/// a (2*radius+1) square around it. Averaging resists single-pixel noise.
+///
+/// [rgba] is a raw RGBA buffer (4 bytes/pixel, row-major) as produced by
+/// `ui.Image.toByteData(format: rawRgba)`. Pure and self-contained so the
+/// eyedropper's sampling math can be tested without a running UI.
+int sampleFrameRgb(
+  ByteData rgba,
+  int imgW,
+  int imgH,
+  Offset pos,
+  Size display, {
+  int radius = 2,
+}) {
+  if (imgW <= 0 || imgH <= 0) return 0xFFFFFF;
+  final fx = display.width <= 0 ? 0.0 : (pos.dx / display.width).clamp(0.0, 1.0);
+  final fy =
+      display.height <= 0 ? 0.0 : (pos.dy / display.height).clamp(0.0, 1.0);
+  final cx = (fx * (imgW - 1)).round();
+  final cy = (fy * (imgH - 1)).round();
+  var r = 0, g = 0, b = 0, n = 0;
+  for (var dy = -radius; dy <= radius; dy++) {
+    for (var dx = -radius; dx <= radius; dx++) {
+      final x = cx + dx;
+      final y = cy + dy;
+      if (x < 0 || y < 0 || x >= imgW || y >= imgH) continue;
+      final i = (y * imgW + x) * 4;
+      r += rgba.getUint8(i);
+      g += rgba.getUint8(i + 1);
+      b += rgba.getUint8(i + 2);
+      n++;
+    }
+  }
+  if (n == 0) return 0xFFFFFF;
+  return ((r ~/ n) << 16) | ((g ~/ n) << 8) | (b ~/ n);
 }
 
 /// Full-screen dialog for visually trimming and cropping a video.
@@ -70,6 +114,10 @@ class _VideoEditDialogState extends State<VideoEditDialog> {
   double? _cropAspectRatio; // null = free
   double _playbackSpeed = 1.0;
   TransparencyKeyMode _transparencyKeyMode = TransparencyKeyMode.none;
+  int? _transparencyKeyColor; // 0xRRGGBB for custom mode
+  double _transparencyKeyTolerance = kDefaultCustomKeyTolerance;
+  // When true, tapping the preview frame samples a background color (eyedropper).
+  bool _eyedropperActive = false;
 
   // Preview playback
   bool _previewing = false;
@@ -115,6 +163,8 @@ class _VideoEditDialogState extends State<VideoEditDialog> {
     _cropEnabled = job.hasCrop;
     _playbackSpeed = job.playbackSpeed;
     _transparencyKeyMode = job.transparencyKeyMode;
+    _transparencyKeyColor = job.transparencyKeyColor;
+    _transparencyKeyTolerance = job.transparencyKeyTolerance;
     if (job.trimStartFrame != null) _trimStart = job.trimStartFrame!;
     if (job.hasCrop) {
       _cropRect = Rect.fromLTWH(
@@ -345,6 +395,8 @@ class _VideoEditDialogState extends State<VideoEditDialog> {
           : null,
       playbackSpeed: _playbackSpeed,
       transparencyKeyMode: _transparencyKeyMode,
+      transparencyKeyColor: _transparencyKeyColor,
+      transparencyKeyTolerance: _transparencyKeyTolerance,
       applyToAll: applyToAll,
     );
   }
@@ -544,6 +596,54 @@ class _VideoEditDialogState extends State<VideoEditDialog> {
                             _syncCropInputsFromRect();
                           });
                         },
+                      ),
+                    // Eyedropper: sits on top while active so taps sample the
+                    // frame instead of dragging the crop box.
+                    if (_eyedropperActive)
+                      Positioned.fill(
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.precise,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapDown: (details) => _pickColorAt(
+                              details.localPosition,
+                              displaySize,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_eyedropperActive)
+                      Positioned(
+                        left: 8,
+                        right: 8,
+                        bottom: 8,
+                        child: IgnorePointer(
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.7),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.colorize,
+                                      size: 14, color: Colors.white),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Tap the background to pick a color',
+                                    style: GoogleFonts.dmSans(
+                                      fontSize: 12,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                   ],
                 );
@@ -961,6 +1061,37 @@ class _VideoEditDialogState extends State<VideoEditDialog> {
     );
   }
 
+  /// Sample the current preview frame at a tapped display position and use it
+  /// as the custom key color. Averages a small block to resist pixel noise.
+  Future<void> _pickColorAt(Offset localPos, Size displaySize) async {
+    final framePath = _framePath;
+    if (framePath == null || displaySize.isEmpty) return;
+    try {
+      final bytes = await File(framePath).readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final image = frame.image;
+      final data =
+          await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final iw = image.width;
+      final ih = image.height;
+      image.dispose();
+      if (data == null) return;
+
+      final rgb = sampleFrameRgb(data, iw, ih, localPos, displaySize);
+
+      if (!mounted) return;
+      setState(() {
+        _transparencyKeyColor = rgb;
+        _transparencyKeyMode = TransparencyKeyMode.custom;
+        _eyedropperActive = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _eyedropperActive = false);
+    }
+  }
+
   Widget _buildTransparencyControls(ThemeData theme) {
     final boldLabel = GoogleFonts.dmSans(
       fontWeight: FontWeight.w700,
@@ -980,6 +1111,8 @@ class _VideoEditDialogState extends State<VideoEditDialog> {
           return 'White -> Transparent';
         case TransparencyKeyMode.black:
           return 'Black -> Transparent';
+        case TransparencyKeyMode.custom:
+          return 'Custom color';
       }
     }
 
@@ -1004,7 +1137,7 @@ class _VideoEditDialogState extends State<VideoEditDialog> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Map a white or black background to transparency, trimming the edge to avoid a halo.',
+              'Map a white, black, or picked background color to transparency, trimming the edge to avoid a halo.',
               style: subtitleStyle,
             ),
             const SizedBox(height: 8),
@@ -1018,15 +1151,112 @@ class _VideoEditDialogState extends State<VideoEditDialog> {
                   onSelected: (_) {
                     setState(() {
                       _transparencyKeyMode = mode;
+                      // Eyedropper only makes sense in custom mode.
+                      if (mode != TransparencyKeyMode.custom) {
+                        _eyedropperActive = false;
+                      }
                     });
                   },
                   visualDensity: VisualDensity.compact,
                 );
               }).toList(),
             ),
+            if (_transparencyKeyMode == TransparencyKeyMode.custom) ...[
+              const SizedBox(height: 12),
+              _buildCustomColorControls(theme, subtitleStyle),
+            ],
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildCustomColorControls(
+      ThemeData theme, TextStyle subtitleStyle) {
+    final rgb = _transparencyKeyColor;
+    final swatchColor =
+        rgb == null ? null : Color(0xFF000000 | (rgb & 0xFFFFFF));
+    final hex = rgb == null
+        ? '—'
+        : '#${(rgb & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0')}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            // Current color swatch (checkerboard hint when unset).
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: swatchColor ?? theme.colorScheme.surface,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                    color: theme.colorScheme.outline.withValues(alpha: 0.5)),
+              ),
+              alignment: Alignment.center,
+              child: swatchColor == null
+                  ? Icon(Icons.help_outline,
+                      size: 16, color: theme.colorScheme.onSurfaceVariant)
+                  : null,
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(hex,
+                    style: GoogleFonts.staatliches(
+                        fontSize: 15, color: theme.colorScheme.onSurface)),
+                Text(
+                  rgb == null ? 'No color picked yet' : 'Picked color',
+                  style: subtitleStyle,
+                ),
+              ],
+            ),
+            const Spacer(),
+            FilledButton.tonalIcon(
+              onPressed: _framePath == null
+                  ? null
+                  : () => setState(
+                      () => _eyedropperActive = !_eyedropperActive),
+              icon: Icon(_eyedropperActive ? Icons.close : Icons.colorize,
+                  size: 18),
+              label: Text(_eyedropperActive ? 'Cancel' : 'Pick from image'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Text('Tolerance', style: subtitleStyle),
+            Expanded(
+              child: Slider(
+                value: _transparencyKeyTolerance.clamp(0.0, 0.5),
+                min: 0.0,
+                max: 0.5,
+                divisions: 50,
+                label: '${(_transparencyKeyTolerance * 100).round()}%',
+                onChanged: (v) =>
+                    setState(() => _transparencyKeyTolerance = v),
+              ),
+            ),
+            SizedBox(
+              width: 40,
+              child: Text(
+                '${(_transparencyKeyTolerance * 100).round()}%',
+                textAlign: TextAlign.right,
+                style: subtitleStyle,
+              ),
+            ),
+          ],
+        ),
+        Text(
+          'Higher tolerance removes a wider range of similar colors.',
+          style: subtitleStyle,
+        ),
+      ],
     );
   }
 

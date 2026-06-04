@@ -10,7 +10,14 @@ enum TransparencyKeyMode {
   none,
   white,
   black,
+  custom,
 }
+
+/// Default match tolerance for a user-picked custom key color. Real-world
+/// backgrounds (gradients, noise, render/JPEG artifacts) vary more than a clean
+/// white/black, so custom keying starts a little wider than the white/black
+/// default and is adjustable in the editor.
+const double kDefaultCustomKeyTolerance = 0.10;
 
 class ConversionJob {
   final String inputPath;
@@ -39,6 +46,14 @@ class ConversionJob {
 
   // Per-video transparency keying mode.
   TransparencyKeyMode transparencyKeyMode;
+
+  // Key color for [TransparencyKeyMode.custom], stored as 0xRRGGBB (no alpha).
+  // null when no custom color has been picked yet.
+  int? transparencyKeyColor;
+
+  // Match tolerance for [TransparencyKeyMode.custom] (0..1). Ignored for the
+  // white/black presets, which use a fixed tuned value.
+  double transparencyKeyTolerance;
 
   bool get hasTrim => trimStartFrame != null || trimEndFrame != null;
   bool get hasCrop =>
@@ -80,5 +95,7 @@ class ConversionJob {
     this.cropHeight,
     this.playbackSpeed = 1.0,
     this.transparencyKeyMode = TransparencyKeyMode.none,
+    this.transparencyKeyColor,
+    this.transparencyKeyTolerance = kDefaultCustomKeyTolerance,
   });
 }
