@@ -36,8 +36,18 @@ class VideoInfo {
 
 class FfmpegService {
   String? _ffmpegPath;
-  static const double _transparencyKeySimilarity = 0.030;
-  static const double _transparencyKeyBlend = 0.120;
+  // Background keying (white/black -> transparent).
+  //
+  // similarity: how close a pixel must be to the key color to be removed,
+  // as a fraction of full brightness distance (0.050 => grays down to ~242 are
+  // treated as background). Kept conservative so light subject areas survive,
+  // but generous enough to clear slightly off-white/vignetted backgrounds.
+  static const double _transparencyKeySimilarity = 0.050;
+  // Pixels of alpha matte to erode (choke) off the subject edge. colorkey keys
+  // purely by color distance and never despills, so it leaves a ring of
+  // anti-aliased, near-background-colored pixels around the subject. Eroding the
+  // matte a couple of pixels removes that fringe — the "white shimmer".
+  static const int _transparencyMatteErodePx = 2;
 
   Future<String> get ffmpegPath async {
     _ffmpegPath ??= await BinaryResolver.resolve('ffmpeg');
@@ -303,11 +313,26 @@ class FfmpegService {
       final color =
           job.transparencyKeyMode == TransparencyKeyMode.white ? 'white' : 'black';
       parts.add('format=rgba');
-      // Soft keying: low similarity avoids punching holes into subject,
-      // non-zero blend adds slight feathering to reduce jagged outlines.
+      // Hard key (blend = 0) -> strictly binary alpha. GIF transparency is
+      // 1-bit, so a feathered key only produces partial alpha that the encoder
+      // must threshold per frame; the moving, near-white edge that results is
+      // the "white shimmer". A binary matte removes it.
       parts.add(
-        'colorkey=$color:${_transparencyKeySimilarity.toStringAsFixed(3)}:${_transparencyKeyBlend.toStringAsFixed(3)}',
+        'colorkey=$color:${_transparencyKeySimilarity.toStringAsFixed(3)}:0.000',
       );
+      // Choke the matte inward to drop the residual near-background fringe that
+      // colorkey leaves around the subject. Erode the alpha plane only —
+      // threshold0..2=0 lock Y/U/V so subject colors are untouched; threshold3
+      // lets the alpha plane shrink. Each pass removes ~1px.
+      if (_transparencyMatteErodePx > 0) {
+        parts.add('format=yuva444p');
+        for (var i = 0; i < _transparencyMatteErodePx; i++) {
+          parts.add(
+            'erosion=threshold0=0:threshold1=0:threshold2=0:threshold3=255',
+          );
+        }
+        parts.add('format=rgba');
+      }
     }
 
     return parts.join(',');

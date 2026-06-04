@@ -125,7 +125,13 @@ void main() {
       );
       const settings = ConversionSettings(fps: 20);
       final result = service.buildPreFilters(settings, job);
-      expect(result, 'fps=20,format=rgba,colorkey=white:0.030:0.120');
+      expect(
+        result,
+        'fps=20,format=rgba,colorkey=white:0.050:0.000,format=yuva444p,'
+        'erosion=threshold0=0:threshold1=0:threshold2=0:threshold3=255,'
+        'erosion=threshold0=0:threshold1=0:threshold2=0:threshold3=255,'
+        'format=rgba',
+      );
     });
 
     test('adds black transparency key filter when enabled', () {
@@ -135,7 +141,13 @@ void main() {
       );
       const settings = ConversionSettings(fps: 20);
       final result = service.buildPreFilters(settings, job);
-      expect(result, 'fps=20,format=rgba,colorkey=black:0.030:0.120');
+      expect(
+        result,
+        'fps=20,format=rgba,colorkey=black:0.050:0.000,format=yuva444p,'
+        'erosion=threshold0=0:threshold1=0:threshold2=0:threshold3=255,'
+        'erosion=threshold0=0:threshold1=0:threshold2=0:threshold3=255,'
+        'format=rgba',
+      );
     });
 
     test('order is trim, fps, crop, scale', () {

@@ -1004,7 +1004,7 @@ class _VideoEditDialogState extends State<VideoEditDialog> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Map white/black backgrounds to transparency with slight edge feathering.',
+              'Map a white or black background to transparency, trimming the edge to avoid a halo.',
               style: subtitleStyle,
             ),
             const SizedBox(height: 8),
